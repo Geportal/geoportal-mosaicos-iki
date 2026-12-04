@@ -1,5 +1,7 @@
-# Publica o Geoportal Mosaicos IKI no GitHub Pages a partir do site guardado no Google Drive
-# (PROJETO IKI/GEOPORTAL MOSAICOS IKI: site.zip em pedaços de 4,5 MB, compartilhados como "qualquer pessoa com o link: leitor").
+# Publica o Geoportal Mosaicos IKI no GitHub Pages a partir do site guardado no Google Drive.
+# Pasta PROJETO IKI/GEOPORTAL MOSAICOS IKI (compartilhada como "qualquer pessoa com o link: leitor"): o site vai em pedaços
+# site_vNN.zip.parteMM. O fluxo lê a lista da pasta, pega a versão mais nova (maior NN), junta os pedaços e publica.
+# Para atualizar o site basta gravar uma versão nova na pasta; nada precisa mudar aqui.
 # Roda todo dia de manhã e também pelo botão "Run workflow".
 name: Publicar geoportal
 
@@ -18,13 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # IDs dos pedaços de site.zip no Drive, na ordem (parte00 ... parte14)
-  PARTES: >-
-    1E7GKamswUMRh5oDptTRvdVbu3CLTZZqc 1MfHKUjKYDtMpEq0dD64yHC9EcHs1GlCW 1dpfromleJluDI4L1SSrr2nfkOXg4EtbG
-    1hf0BmZ2Vr69YWKA4U-leBLZbgCieD7fA 1clJIA7WsWrA-6PcXbwZwYbCUnKIpFqrP 1BcP1UqZ5QufUbr6Aq7EX2AYgQR8QVlON
-    1bWRz6vCQWZ7q69MPrdJDN3-2MrYoFQU- 14ZPzjYTW-gxs2FRAUq_Qz_9h_e0Aw4c_ 1uR75Y9zlBpoCaGj_H7iMoYr_FzFWY5DX
-    10wc0UdlJEwUZ8fwjvl5Ehk04ewk-VfuI 1HS_aHCf-sThuyvZhYnPrhMDkRydnnboB 1Yx5nZ4CeekASRxxH2PtrIfOKaVTD03Rq
-    11XQfXRlLBKP1Jkz6R_1SUyhpxkLHgzb6 1foVX8018MIpEzDbO93OeFo48zvezn2mu 1H0uc_XYzBQkruXF_r2yYF8A-QHauJGbu
+  PASTA: '1SsB5ZZg7h438IHpX4p1qqu2fo3hBgOJp'
 
 jobs:
   publicar:
@@ -36,20 +32,35 @@ jobs:
       - name: Baixar o site do Drive
         run: |
           set -euo pipefail
+          curl -sSL --fail "https://drive.google.com/embeddedfolderview?id=$PASTA" -o pasta.html
+          python3 - <<'PY'
+          import re
+          t = open('pasta.html', encoding='utf-8').read()
+          ent = re.findall(r'id="entry-([^"]+)".*?flip-entry-title">([^<]+)<', t, re.S)
+          partes = {}
+          for fid, nome in ent:
+              m = re.match(r'^site(?:_v(\d+))?\.zip\.parte(\d+)$', nome.strip())
+              if m: partes.setdefault(int(m.group(1) or 0), []).append((int(m.group(2)), fid, nome.strip()))
+          v = max(partes)
+          lista = sorted(partes[v])
+          assert [p[0] for p in lista] == list(range(len(lista))), 'faltam pedaços'
+          open('partes.txt', 'w').write('\n'.join(f'{p[1]} {p[2]}' for p in lista) + '\n')
+          print('versão', v, '-', len(lista), 'pedaços')
+          PY
           i=0
-          for id in $PARTES; do
-            f=$(printf 'p%02d' $i)
+          while read -r id nome; do
+            f=$(printf 'p%03d' $i)
             for t in 1 2 3; do
               curl -sSL --fail -o "$f" "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t" && break
-              echo "tentativa $t falhou para $f"; sleep 10
+              echo "tentativa $t falhou para $nome"; sleep 10
             done
             i=$((i+1))
-          done
-          cat p?? > site.zip && unzip -tq site.zip
+          done < partes.txt
+          cat p??? > site.zip && unzip -tq site.zip
           mkdir site && unzip -q site.zip -d site
           test -f site/index.html
           for m in jalapao mirador veadeiros sertao-veredas-peruacu pantanal; do
-            test -f site/$m/index.html && python3 -c "import json,sys; c=json.load(open('site/$m/data/catalogo.json')); print('$m:', len(c['itens']), 'itens')"
+            test -f site/$m/index.html && python3 -c "import json; c=json.load(open('site/$m/data/catalogo.json')); print('$m:', len(c['itens']), 'itens')"
           done
           echo "arquivos: $(find site -type f | wc -l)"
       - uses: actions/configure-pages@v5
