@@ -1,7 +1,7 @@
 # Publica o Geoportal Mosaicos IKI no GitHub Pages a partir do site guardado no Google Drive.
 # Pasta PROJETO IKI/GEOPORTAL MOSAICOS IKI (compartilhada como "qualquer pessoa com o link: leitor"): o site vai em pedaços
-# site_vNN.zip.parteMM. O fluxo lê a lista da pasta, pega a versão mais nova (maior NN), junta os pedaços e publica.
-# Para atualizar o site basta gravar uma versão nova na pasta; nada precisa mudar aqui.
+# site_vNN.zip.parteMM (site completo) e site_vNNp.zip.parteMM (atualização: só os arquivos que mudaram). O fluxo pega a versão
+# completa mais nova e aplica por cima, em ordem, as atualizações de número maior. Para atualizar basta gravar na pasta; nada muda aqui.
 # Roda todo dia de manhã e também pelo botão "Run workflow".
 name: Publicar geoportal
 
@@ -37,27 +37,32 @@ jobs:
           import re
           t = open('pasta.html', encoding='utf-8').read()
           ent = re.findall(r'id="entry-([^"]+)".*?flip-entry-title">([^<]+)<', t, re.S)
-          partes = {}
+          cheias, patches = {}, {}
           for fid, nome in ent:
-              m = re.match(r'^site(?:_v(\d+))?\.zip\.parte(\d+)$', nome.strip())
-              if m: partes.setdefault(int(m.group(1) or 0), []).append((int(m.group(2)), fid, nome.strip()))
-          v = max(partes)
-          lista = sorted(partes[v])
-          assert [p[0] for p in lista] == list(range(len(lista))), 'faltam pedaços'
-          open('partes.txt', 'w').write('\n'.join(f'{p[1]} {p[2]}' for p in lista) + '\n')
-          print('versão', v, '-', len(lista), 'pedaços')
+              m = re.match(r'^site(?:_v(\d+)(p?))?\.zip\.parte(\d+)$', nome.strip())
+              if not m: continue
+              d = patches if m.group(2) else cheias
+              d.setdefault(int(m.group(1) or 0), []).append((int(m.group(3)), fid, nome.strip()))
+          v = max(cheias)
+          pacotes = [('cheio', v, sorted(cheias[v]))] + [('patch', k, sorted(patches[k])) for k in sorted(patches) if k > v]
+          with open('pacotes.txt', 'w') as f:
+              for tipo, k, lista in pacotes:
+                  assert [p[0] for p in lista] == list(range(len(lista))), f'faltam pedaços da versão {k}'
+                  for p in lista: f.write(f'{tipo}{k:02d} {p[1]} {p[2]}\n')
+                  print(tipo, k, '-', len(lista), 'pedaços')
           PY
-          i=0
-          while read -r id nome; do
-            f=$(printf 'p%03d' $i)
+          while read -r pac id nome; do
+            mkdir -p "$pac"
             for t in 1 2 3; do
-              curl -sSL --fail -o "$f" "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t" && break
+              curl -sSL --fail -o "$pac/$nome" "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t" && break
               echo "tentativa $t falhou para $nome"; sleep 10
             done
-            i=$((i+1))
-          done < partes.txt
-          cat p??? > site.zip && unzip -tq site.zip
-          mkdir site && unzip -q site.zip -d site
+          done < pacotes.txt
+          mkdir site
+          for pac in $(cut -d' ' -f1 pacotes.txt | uniq); do
+            cat $(ls "$pac"/* | sort) > "$pac.zip" && unzip -tq "$pac.zip" && unzip -oq "$pac.zip" -d site
+            echo "aplicado $pac"
+          done
           test -f site/index.html
           for m in jalapao mirador veadeiros sertao-veredas-peruacu pantanal; do
             test -f site/$m/index.html && python3 -c "import json; c=json.load(open('site/$m/data/catalogo.json')); print('$m:', len(c['itens']), 'itens')"
